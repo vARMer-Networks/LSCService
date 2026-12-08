@@ -1,0 +1,22 @@
+CONF|assert|PASS
+CONF|attrib|PASS
+CONF|basic|FAIL basic:39: assertion failed!
+CONF|bitwise|PASS
+CONF|calls|FAIL calls:107: stack overflow
+CONF|clear|PASS
+CONF|closure|NO-RESULT (crash/timeout)
+CONF|constructs|PASS
+CONF|coroutine|FAIL coroutine:8: assertion failed!
+CONF|errors|FAIL errors:385: assertion failed!
+CONF|events|PASS
+CONF|literals|PASS
+CONF|locals|PASS
+CONF|math|PASS
+CONF|move|PASS
+CONF|pcall|FAIL pcall:74: assertion failed!
+CONF|sort|FAIL host call limit exceeded
+CONF|strings|PASS
+CONF|tables|FAIL tables:689: attempt to index nil with 'extract'
+CONF|utf8|PASS
+CONF|vararg|PASS
+CONF|vector|FAIL vector:108: attempt to index vector with 'Magnitude'
