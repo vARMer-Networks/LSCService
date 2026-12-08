@@ -1,0 +1,87 @@
+TRANSCRIPT|arith_basic|OK 10 ; 4 ; 21 ; 2.3333333333333335 ; 1 ; 2 ; 343
+TRANSCRIPT|arith_const|OK 10 ; 4 ; 21 ; 2.3333333333333335 ; 1 ; 2 ; 343 ; -4 ; 0.42857142857142855 ; 3 ; 0 ; 2187
+TRANSCRIPT|arith_negative_mod|OK "1,2,-2,-3,2,2,-0.5,-3,2,-3,-1,2,0.5,-3,-2,2,1.5,2,-1.5,-3,0,3,0,-3,1.5,-3,-1.5,2,0,-3,0,3,0,0,0,-0,0,0,0,-0,0,-0,0,0,0,-0,0,0"
+TRANSCRIPT|arith_mod_special|OK nan ; nan ; nan ; nan ; nan ; nan ; nan ; nan ; 0 ; inf ; -inf ; nan ; inf ; 0 ; -0
+TRANSCRIPT|arith_zero_sign|OK -inf ; -inf ; inf ; inf ; -inf
+TRANSCRIPT|arith_large|OK 9007199254740992 ; 2 ; 3002399751580330 ; inf ; -inf ; 0 ; 0
+TRANSCRIPT|arith_precedence|OK 2 ; -4 ; 64 ; 512 ; 6 ; 0
+TRANSCRIPT|arith_vector_like|OK "add" ; "add" ; "mod" ; "mod" ; "idiv" ; "idiv" ; "unm"
+TRANSCRIPT|arith_string_coerce|OK 15 ; 12 ; 3 ; 3 ; false ; "arith_string_coerce:1: attempt to perform arithmetic (add) on table and number"
+TRANSCRIPT|arith_errors|OK false ; "arith_errors:1: attempt to perform arithmetic (add) on string and number" ; false ; "arith_errors:1: attempt to perform arithmetic (mod) on nil and number" ; false ; "arith_errors:1: attempt to perform arithmetic (idiv) on table and number"
+TRANSCRIPT|compare_all|OK "010110,110001,110001,001101,001101,001101,010110,110001,001101,001101,001101,001101,010110,001101,001101,110001,110001,110001,010110,110001,110001,110001,110001,001101,010110,010110,110001,001101,010110"
+TRANSCRIPT|compare_mixed_error|OK false ; "compare_mixed_error:1: attempt to compare number < string"
+TRANSCRIPT|compare_nan|OK false ; true ; false ; false ; false ; false ; false ; false
+TRANSCRIPT|jumpxeq_k|OK "t,other,one,other,A,other"
+TRANSCRIPT|logic_and_or|OK nil ; false ; 1 ; 2 ; 2 ; 0 ; false ; true ; false
+TRANSCRIPT|logic_andk_ork|OK false ; "k" ; "k" ; 5
+TRANSCRIPT|for_basic|OK 55
+TRANSCRIPT|for_step|OK "10,7,4,1,1,1.25,1.5,1.75,2"
+TRANSCRIPT|for_float_accum|OK 11
+TRANSCRIPT|for_errors|OK false ; "for_errors:1: invalid 'for' limit (number expected, got string)" ; true ; "zero-step-ok" ; false ; "for_errors:1: invalid 'for' initial value (number expected, got table)"
+TRANSCRIPT|for_numeric_strings|OK 6
+TRANSCRIPT|for_nested_break_continue|OK "21,32,41,43,52,54"
+TRANSCRIPT|while_repeat|OK 20 ; 0
+TRANSCRIPT|generic_for_pairs|OK 6 ; 66
+TRANSCRIPT|generic_for_ipairs_next|OK "1=5,2=6,x1"
+TRANSCRIPT|generic_for_iter_mt|OK "1:1,2:4,3:9"
+TRANSCRIPT|generic_for_custom|OK 5050
+TRANSCRIPT|generic_for_table_direct|OK "1=10,2=20,3=30,x=1"
+TRANSCRIPT|call_multi_return|OK 1 ; 2 ; 3 ; 3 ; 2 ; 7
+TRANSCRIPT|call_varargs|OK 0 ; 1 ; 2 ; 3
+TRANSCRIPT|call_select_unpack|OK "b" ; "c" ; 0 ; 2 ; 1 ; 2 ; 3 ; nil ; nil
+TRANSCRIPT|call_recursion|OK 610
+TRANSCRIPT|call_deep|OK 1500
+TRANSCRIPT|call_stack_overflow|OK false ; true
+TRANSCRIPT|call_tail|OK 4501500
+TRANSCRIPT|call_method|OK 7 ; 12 ; "ABC" ; "xxx"
+TRANSCRIPT|call_nonfunction_error|OK false ; "call_nonfunction_error:1: attempt to call a nil value" ; false ; "call_nonfunction_error:1: attempt to call missing method 'y' of table" ; false ; "call_nonfunction_error:1: attempt to call a nil value"
+TRANSCRIPT|closure_upvalue_shared|OK 2 ; 3
+TRANSCRIPT|closure_loop_capture|OK "1,2,3" ; 11 ; 21 ; 12
+TRANSCRIPT|closure_recursive_local|OK 3628800
+TRANSCRIPT|closure_setfenv_getfenv|OK nil ; 42 ; "table"
+TRANSCRIPT|globals_rw|OK 2 ; nil ; "function" ; true
+TRANSCRIPT|import_chain|OK 2 ; 5 ; "003.1" ; "1-2" ; true ; 15 ; "Hi"
+TRANSCRIPT|table_ctor|OK 3 ; 1 ; 5 ; 1 ; 2
+TRANSCRIPT|table_setlist_varargs|OK 4 ; 4 ; 4
+TRANSCRIPT|table_dup_constant|OK "22,32,42"
+TRANSCRIPT|table_len_border|OK 100 ; 100
+TRANSCRIPT|table_funcs|OK "0,1,2,5,8" ; 3 ; 5 ; 5 ; 0 ; 1
+TRANSCRIPT|table_clear_clone_freeze|OK 3 ; false ; true ; false
+TRANSCRIPT|table_metatable_index|OK "hi" ; 10 ; 99 ; 2
+TRANSCRIPT|table_metatable_eq_lt_concat|OK true ; true ; false ; "cat" ; "cat"
+TRANSCRIPT|table_index_nonexistent_error|OK false ; "table_index_nonexistent_error:1: attempt to index nil with 'x'" ; false ; "table_index_nonexistent_error:1: attempt to index nil with 'y'"
+TRANSCRIPT|table_next_during_modify|OK nil
+TRANSCRIPT|string_concat_ops|OK "x5" ; "x5x" ; "12" ; "aaa" ; 6
+TRANSCRIPT|string_methods|OK "hello, world" ; "HELLO, WORLD" ; 12 ; "ell" ; "World" ; 8 ; 5 ; "Hello" ; "Hell0, W0rld" ; 72 ; "Hello, WorldHello, World" ; "dlroW ,olleH"
+TRANSCRIPT|string_format|OK "42| 3.14|s|\"q\\\"\"|ff|00042|ab   |%"
+TRANSCRIPT|string_gmatch_gsub|OK "a1,b2" ; "heLLo" ; "ABC"
+TRANSCRIPT|string_index_error|OK false ; "string_index_error:1: attempt to index nil with 'z'"
+TRANSCRIPT|string_tostring_tonumber|OK "1000000000000000" ; "10000000000000000" ; "0.1" ; "-0" ; "inf" ; "nan" ; 16 ; 5 ; nil ; 2 ; nil
+TRANSCRIPT|string_coerce_concat_numbers|OK "1.5" ; "10" ; "9007199254740992" ; "-0"
+TRANSCRIPT|error_string_position|OK false ; "error_string_position:1: boom" ; false ; "lvl0" ; false ; "lvl2"
+TRANSCRIPT|error_table_value|OK false ; "table" ; 7
+TRANSCRIPT|error_xpcall_handler|OK false ; "handled:error_xpcall_handler:1: x"
+TRANSCRIPT|error_assert|OK false ; "amsg" ; false ; "assertion failed!" ; true ; 1
+TRANSCRIPT|error_nested_pcall|OK false ; "out:in"
+TRANSCRIPT|error_runtime_messages|OK "error_runtime_messages:1: attempt to get length of a nil value|error_runtime_messages:1: attempt to perform arithmetic (unm) on table|error_runtime_messages:1: attempt to concatenate nil with string|error_runtime_messages:1: attempt to call a table value|error_runtime_messages:1: attempt to compare number < table"
+TRANSCRIPT|error_instruction_limit|ERR LuauSquared instruction limit exceeded
+TRANSCRIPT|coroutine_basic|OK "3,20,7,dead,false"
+TRANSCRIPT|coroutine_wrap_loop|OK "1,4,9,16,25"
+TRANSCRIPT|coroutine_error|OK false ; "coroutine_error:1: co-err" ; "dead"
+TRANSCRIPT|coroutine_yield_in_pcall|OK 1 ; "falsecoroutine_yield_in_pcall:1: after:X" ; "done"
+TRANSCRIPT|coroutine_isyieldable_running|OK true ; true ; true ; true
+TRANSCRIPT|math_funcs|OK 3 ; 2 ; -2 ; 4 ; 10 ; -1 ; 3 ; 1 ; -1 ; 3 ; 1 ; false ; "missing argument #1 to 'max' (number expected)"
+TRANSCRIPT|bit32_ops|OK 61440 ; 7 ; 6 ; 4294967295 ; 2147483648 ; 1 ; 4294967292 ; 188 ; 31
+TRANSCRIPT|select_negative_and_type|OK "nil" ; "number" ; "string" ; "table" ; "function" ; "function" ; "number" ; 2
+TRANSCRIPT|rawops|OK 1 ; nil ; "mt" ; true ; 2
+TRANSCRIPT|buffer_ops|OK 3735928559 ; 1.5 ; 8 ; 239
+TRANSCRIPT|utf8_ops|OK 5 ; 5 ; "é" ; 14
+TRANSCRIPT|vararg_in_main|OK 2 ; 1 ; 2
+TRANSCRIPT|integer_float_keys|OK 2 ; 1 ; 3
+TRANSCRIPT|shadowing_scopes|OK 1 ; 11
+TRANSCRIPT|long_expression_chain|OK "27" ; "in"
+TRANSCRIPT|numeric_loop_mixed_ops|OK -3140.8830060724977
+TRANSCRIPT|string_heavy_loop|OK 265 ; 75 ; "1:x,2:xx,3:xxx,4:,5:"
+TRANSCRIPT|table_heavy_loop|OK 20592 ; 200
+TRANSCRIPT|object_oop|OK 42
+TRANSCRIPT|vector_if_available|OK 6 ; 2 ; true
