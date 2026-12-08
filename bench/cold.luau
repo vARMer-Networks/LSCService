@@ -1,0 +1,16 @@
+--!nonstrict
+-- Process-level cold start. Run in a fresh process each time (run.sh does 3).
+local t0 = os.clock()
+local LS = require("../src/MainModule/_vLuau/LuauSquared")
+local t1 = os.clock()
+local rt = LS.new()
+local t2 = os.clock()
+local fn = rt:load("return 1")
+local t3 = os.clock()
+fn()
+local t4 = os.clock()
+print(string.format("RESULT|cold|process|require_ms|%.2f", (t1 - t0) * 1000))
+print(string.format("RESULT|cold|process|runtime_new_ms|%.2f", (t2 - t1) * 1000))
+print(string.format("RESULT|cold|process|first_load_ms|%.2f", (t3 - t2) * 1000))
+print(string.format("RESULT|cold|process|first_run_ms|%.3f", (t4 - t3) * 1000))
+print(string.format("RESULT|cold|process|heap_kb_after_first_load|%.0f", collectgarbage("count")))
