@@ -1959,6 +1959,18 @@ function Runtime:_run(program, proto, upvalues, args, execution, fn)
         elseif op == O.RETURN then
             local count = if b == 0 then top - a else b - 1
             if count < 0 then error("invalid bytecode: RETURN uses a result count that was never set", 0) end
+            if not afterOpHook and count <= 1 then
+                -- No hook inspects the result list, so zero or one value needs no table.
+                if count == 1 then
+                    local value = get(a)
+                    stack[depth] = nil
+                    stack.n = depth - 1
+                    return value
+                end
+                stack[depth] = nil
+                stack.n = depth - 1
+                return
+            end
             local results = table.create(count)
             for i = 1, count do results[i] = get(a + i - 1) end
             if afterOpHook then afterOpHook(op, current, a, b, c, d, aux, p, r, results) end
@@ -1977,18 +1989,37 @@ function Runtime:_run(program, proto, upvalues, args, execution, fn)
             -- this instruction's; calling a non-function stays this instruction's.
             if type(callee) == "function" then r.callee = callee end
             local record = self._guest[callee]
-            local results
-            if record then
-                -- The caller already owns the active entry. Enter the guest frame
-                -- directly, avoiding a redundant wrapper and a host stack level.
-                results = table.pack(self:_run(record.program, record.index, record, table.pack(table.unpack(arguments, 1, count)), execution, callee))
-            else results = table.pack(callee(table.unpack(arguments, 1, count))) end
-            r.callee = nil
-            stack.n = depth
-            if afterCall then afterCall(callee, results) end
-            local wanted = if c == 0 then results.n else c - 1
-            for i = 1, wanted do put(a + i - 1, results[i]) end
-            if c == 0 then top = a + wanted end
+            -- A call that wants at most one result (c is 1 or 2) and has no afterCall hook never
+            -- needs the full result list, so skip packing it.
+            if not afterCall and (c == 1 or c == 2) then
+                local first
+                if record then
+                    local callArgs
+                    if onCall then callArgs = table.pack(table.unpack(arguments, 1, count))
+                    else arguments.n = count; callArgs = arguments end
+                    first = (self:_run(record.program, record.index, record, callArgs, execution, callee))
+                else first = (callee(table.unpack(arguments, 1, count))) end
+                r.callee = nil
+                stack.n = depth
+                if c == 2 then put(a, first) end
+            else
+                local results
+                if record then
+                    -- The caller already owns the active entry. Enter the guest frame
+                    -- directly, avoiding a redundant wrapper and a host stack level.
+                    -- `arguments` is private to this instruction unless an onCall hook saw it.
+                    local callArgs
+                    if onCall then callArgs = table.pack(table.unpack(arguments, 1, count))
+                    else arguments.n = count; callArgs = arguments end
+                    results = table.pack(self:_run(record.program, record.index, record, callArgs, execution, callee))
+                else results = table.pack(callee(table.unpack(arguments, 1, count))) end
+                r.callee = nil
+                stack.n = depth
+                if afterCall then afterCall(callee, results) end
+                local wanted = if c == 0 then results.n else c - 1
+                for i = 1, wanted do put(a + i - 1, results[i]) end
+                if c == 0 then top = a + wanted end
+            end
         elseif op == O.FORNPREP or op == O.FORNLOOP then
             local limit, step, index = get(a), get(a + 1), get(a + 2)
             if op == O.FORNPREP then
