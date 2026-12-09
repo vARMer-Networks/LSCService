@@ -66,6 +66,29 @@ for _, count in { 50, 200 } do
 	Lib.emit("creation", "burst_" .. count, "live_kb_per_script", string.format("%.1f", (withLive - afterDrop) / count))
 end
 
+-- Same burst, but releasing the compiler right after load, as the shipped templates now do.
+-- (Baseline trees lack Runtime:releaseCompiler, so fall back to clearing the private field.)
+do
+	local count = 200
+	local release = LS.new().releaseCompiler or function(self) self._compiler = nil end
+	collectgarbage("collect"); collectgarbage("collect")
+	local before = collectgarbage("count")
+	local t0 = os.clock()
+	local held = {}
+	for i = 1, count do
+		local rt = LS.new()
+		local fn = rt:load(Lib.smallSource())
+		release(rt)
+		fn()
+		held[i] = fn
+	end
+	local elapsed = (os.clock() - t0) * 1000
+	collectgarbage("collect"); collectgarbage("collect")
+	Lib.emit("creation", "burst_released_200", "per_script_ms", string.format("%.3f", elapsed / count))
+	Lib.emit("creation", "burst_released_200", "live_kb_per_script", string.format("%.1f", (collectgarbage("count") - before) / count))
+	held = nil
+end
+
 -- Retention check: do dropped runtimes release their compilers?
 collectgarbage("collect"); collectgarbage("collect")
 local before = collectgarbage("count")

@@ -2547,6 +2547,14 @@ function Runtime:compile(source, options, raw)
     return bytes
 end
 
+-- Drops this runtime's source compiler. A compiler instance keeps a fixed-size module image
+-- alive (roughly 0.8 MiB committed) for as long as the runtime is referenced, which is as long as
+-- any function it loaded. Hosts that compile once per runtime can release it right after load;
+-- a later compile builds a fresh compiler on demand, exactly as after a failed compile.
+function Runtime:releaseCompiler()
+    self._compiler = nil
+end
+
 -- Compiles source into a guest function. Without a chunkName the source text
 -- names the chunk, as in Lua's load.
 function Runtime:load(source, chunkName, options, customEnv)

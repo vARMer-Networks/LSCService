@@ -9,6 +9,8 @@ mkdir -p results
 status=0
 echo "== numeric differential (host %,// vs ls_mod/ls_idiv) =="
 "$LUAU" numeric_diff.luau || status=1
+echo "== releaseCompiler =="
+"$LUAU" release_compiler.luau || status=1
 echo "== behaviour transcript =="
 timeout 120 "$LUAU" equivalence.luau > results/current-output.txt 2>&1 || { echo "equivalence run failed"; tail -5 results/current-output.txt; status=1; }
 grep '^TRANSCRIPT' results/current-output.txt > results/current-transcript.txt
