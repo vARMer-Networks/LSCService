@@ -1,0 +1,12 @@
+{
+	"name": "LSCServiceBench",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"LSCService": { "$path": "../../src/MainModule" }
+		},
+		"ServerScriptService": {
+			"LSCServiceBench": { "$path": "LSCServiceBench.server.luau" }
+		}
+	}
+}
