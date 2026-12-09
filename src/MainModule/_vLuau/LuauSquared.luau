@@ -1908,16 +1908,278 @@ function Runtime:_run(program, proto, upvalues, args, execution, fn)
                 end
             end
         end
-        if op == O.NOP or op == O.PREPVARARGS then
-        elseif op == O.COVERAGE then
-            local hits = bit32.rshift(code[current], 8)
-            if hits < 0x7FFFFF then code[current] = O.COVERAGE + (hits + 1) * 256 end
-        elseif op == O.LOADNIL then put(a, nil)
-        elseif op == O.LOADB then put(a, b ~= 0); pc += c
-        elseif op == O.LOADN then put(a, d)
+        if op == O.LOADN then put(a, d)
         elseif op == O.LOADK then put(a, k[bit32.rshift(code[current], 16)])
-        elseif op == O.LOADKX then put(a, k[aux])
         elseif op == O.MOVE then put(a, get(b))
+        elseif (op >= O.ADD and op <= O.POWK) or op == O.IDIV or op == O.IDIVK then
+            local isConstant = op >= O.ADDK and op <= O.POWK or op == O.IDIVK
+            local left, right = get(b), if isConstant then k[c] else get(c)
+            local base = if op >= O.ADDK and op <= O.POWK then op - O.ADDK + O.ADD else op
+            local value
+            if base == O.ADD then value = left + right
+            elseif base == O.SUB then value = left - right
+            elseif base == O.MUL then value = left * right
+            elseif base == O.DIV then value = left / right
+            elseif base == O.POW then value = left ^ right
+            elseif base == O.MOD then
+                -- Luau defines number % as a - floor(a/b)*b and // as floor(a/b), which is exactly what the
+                -- translated ls_mod/ls_idiv compute (via several host calls and an allocation per operation).
+                -- The host operators are bit-identical on every input tried; see tests/numeric_diff.luau.
+                value = left % right
+            else value = left // right end
+            put(a, value)
+        elseif op == O.GETIMPORT then
+            local cached = if imports then imports[d] else nil
+            if cached ~= nil and not unsafeEnvironments[upvalues.env] then put(a, cached)
+            else
+                local count = bit32.rshift(aux, 30)
+                local topName = k[bit32.band(bit32.rshift(aux, 20), 1023)]
+                local envTbl = upvalues.env
+                local value
+                if not hasGlobalDesc and not onGlobalRead then
+                    value = envTbl[topName]
+                else
+                    local desc = if hasGlobalDesc and envTbl == baseEnv then globalDescs[topName] else nil
+                    if desc then
+                        if desc.hidden then value = nil
+                        elseif desc.get then value = desc.get(topName, envTbl)
+                        else value = envTbl[topName] end
+                    else
+                        value = envTbl[topName]
+                    end
+                    if onGlobalRead then
+                        local override = onGlobalRead(topName, value, envTbl)
+                        if override ~= nil then value = override end
+                    end
+                end
+                if count >= 2 then value = value[k[bit32.band(bit32.rshift(aux, 10), 1023)]] end
+                if count >= 3 then value = value[k[bit32.band(aux, 1023)]] end
+                put(a, value)
+            end
+        elseif op == O.RETURN then
+            local count = if b == 0 then top - a else b - 1
+            if count < 0 then error("invalid bytecode: RETURN uses a result count that was never set", 0) end
+            local results = table.create(count)
+            for i = 1, count do results[i] = get(a + i - 1) end
+            if afterOpHook then afterOpHook(op, current, a, b, c, d, aux, p, r, results) end
+            stack[depth] = nil
+            stack.n = depth - 1
+            return table.unpack(results, 1, count)
+        elseif op == O.CALL or op == O.CALLFB then
+            local count = if b == 0 then top - a - 1 else b - 1
+            if count < 0 then error("invalid bytecode: CALL uses an argument count that was never set", 0) end
+            local arguments = table.create(count)
+            for i = 1, count do arguments[i] = get(a + i) end
+            local callee = get(a)
+            self:_countHostCall(callee)
+            if onCall then onCall(callee, arguments, count) end
+            -- While a function is being called its errors are the callee's, not
+            -- this instruction's; calling a non-function stays this instruction's.
+            if type(callee) == "function" then r.callee = callee end
+            local record = self._guest[callee]
+            local results
+            if record then
+                -- The caller already owns the active entry. Enter the guest frame
+                -- directly, avoiding a redundant wrapper and a host stack level.
+                results = table.pack(self:_run(record.program, record.index, record, table.pack(table.unpack(arguments, 1, count)), execution, callee))
+            else results = table.pack(callee(table.unpack(arguments, 1, count))) end
+            r.callee = nil
+            stack.n = depth
+            if afterCall then afterCall(callee, results) end
+            local wanted = if c == 0 then results.n else c - 1
+            for i = 1, wanted do put(a + i - 1, results[i]) end
+            if c == 0 then top = a + wanted end
+        elseif op == O.FORNPREP or op == O.FORNLOOP then
+            local limit, step, index = get(a), get(a + 1), get(a + 2)
+            if op == O.FORNPREP then
+                local numbers = { tonumber(index), tonumber(limit), tonumber(step) }
+                for position, what in { "initial value", "limit", "step" } do
+                    if numbers[position] == nil then
+                        local value = if position == 1 then index elseif position == 2 then limit else step
+                        error(`invalid 'for' {what} (number expected, got {typeof(value)})`)
+                    end
+                end
+                index, limit, step = numbers[1], numbers[2], numbers[3]
+                put(a, limit); put(a + 1, step); put(a + 2, index)
+            end
+            if op == O.FORNLOOP then index += step; put(a + 2, index) end
+            local keep = if step > 0 then index <= limit else index >= limit
+            if (op == O.FORNPREP and not keep) or (op == O.FORNLOOP and keep) then pc = current + 1 + d end
+        elseif op == O.SETTABLE then
+            local object, key, val = get(b), get(c), get(a)
+            if not onNewIndex or onNewIndex(object, key, val) ~= false then
+                object[key] = val
+            end
+        elseif op == O.GETUPVAL then put(a, upvalues[b].value)
+        elseif op == O.NEWTABLE then
+            local hash = if b == 0 then 0 else 2 ^ (b - 1)
+            if aux + hash > self._limits.tableElements then error("table allocation limit exceeded", 0) end
+            self:_charge((aux + 3 * hash) // ELEMENTS_PER_UNIT)
+            if not cells[a] then r[a] = nil end
+            local tbl = createTable(aux, hash)
+            if gcAlloc then gc:notifyAllocate("table", tbl, aux + hash) end
+            put(a, tbl)
+        elseif op == O.FORGLOOP then
+            local generator, variables = get(a), bit32.band(aux, 255)
+            if generator == nil then
+                -- Builtin traversal: the state register holds the table and the
+                -- control register the previous key (nil before the first step).
+                local key, value = next(get(a + 1), get(a + 2))
+                if key ~= nil then
+                    put(a + 2, key); put(a + 3, key)
+                    if variables >= 2 then put(a + 4, value) end
+                    for i = 2, variables - 1 do put(a + 3 + i, nil) end
+                    pc = current + 1 + d
+                end
+            else
+                if type(generator) == "function" then r.callee = generator end
+                local results
+                if self._hostIterators[generator] then
+                    results = table.pack(generator(get(a + 1), get(a + 2), variables))
+                else
+                    self:_countHostCall(generator)
+                    results = table.pack(generator(get(a + 1), get(a + 2)))
+                end
+                r.callee = nil
+                stack.n = depth
+                for i = 1, variables do put(a + 2 + i, results[i]) end
+                put(a + 2, results[1])
+                if results[1] ~= nil then pc = current + 1 + d end
+            end
+        elseif op == O.SETLIST then
+            local count = if c == 0 then top - b else c - 1
+            if count < 0 then error("invalid bytecode: SETLIST uses a result count that was never set", 0) end
+            for i = 0, count - 1 do get(a)[aux + i] = get(b + i) end
+        elseif op == O.LENGTH then put(a, #get(b))
+        elseif op == O.DUPCLOSURE then
+            local template = k[bit32.rshift(code[current], 16)]
+            assert(template.kind == "closure", "invalid closure constant")
+            capture(template.proto, a, template)
+        elseif op == O.NOP or op == O.PREPVARARGS then
+        elseif op == O.GETTABLE then
+            local object, key = get(b), get(c)
+            local value = if type(object) == "string" then self:_indexString(object, key) else object[key]
+            if onIndex then
+                local override = onIndex(object, key, value)
+                if override ~= nil then value = override end
+            end
+            put(a, value)
+        elseif op == O.NAMECALL then
+            -- The VM resolves the method here and CALL supplies the arguments.
+            -- Strings use the guest string library; a userdata/vector __namecall handler
+            -- takes precedence over __index (a Luau handler cannot see the name,
+            -- exactly as in the host); everything else is ordinary indexing.
+            local object, name = get(b), k[bit32.band(aux, 0xFFFFFF)]
+            local kind, method = type(object), nil
+            if kind == "string" then
+                method = self:_indexString(object, name)
+            elseif kind == "userdata" or kind == "vector" then
+                if self._namecall then
+                    method = function(...) return self._namecall(object, name, select(2, ...)) end
+                    self._hostFunctionOrigins[method] = self._namecall
+                else
+                    local metatable = self._userdataMetatables[object] or getmetatable(object)
+                    if type(metatable) == "table" then method = rawget(metatable, "__namecall") end
+                    if method == nil then method = object[name] end
+                end
+            else
+                method = object[name]
+            end
+            if method == nil then
+                error(`attempt to call missing method '{name}' of {typeof(object)}`)
+            end
+            put(a + 1, object); put(a, method)
+        elseif op == O.LOADB then put(a, b ~= 0); pc += c
+        elseif op == O.CONCAT then
+            -- Refuse before building: every operand is a string or number, or has a __concat.
+            local total = 0
+            for i = b, c do
+                local part = get(i)
+                if type(part) == "string" then total += #part elseif type(part) == "number" then total += 24 end
+            end
+            if total > maxString then error("string length overflow") end
+            if total >= BYTES_PER_UNIT then self:_charge(total // BYTES_PER_UNIT) end
+            -- The VM overwrites the destination before its garbage collection check,
+            -- so release the old value before this host allocation can trigger a step.
+            if (a < b or a > c) and not cells[a] then r[a] = nil end
+            local value = get(c)
+            for i = c - 1, b, -1 do value = get(i) .. value end
+            if gcAlloc then gc:notifyAllocate("string", value, total) end
+            put(a, value)
+        elseif op == O.GETTABLEKS then
+            local object = get(b)
+            local key = k[bit32.band(aux, 0xFFFFFF)]
+            local value
+            if type(object) == "string" then value = self:_indexString(object, key)
+            elseif type(object) == "vector" and (key == "x" or key == "X") then value = object.X
+            elseif type(object) == "vector" and (key == "y" or key == "Y") then value = object.Y
+            elseif type(object) == "vector" and (key == "z" or key == "Z") then value = object.Z
+            else value = object[key] end
+            if onIndex then
+                local override = onIndex(object, key, value)
+                if override ~= nil then value = override end
+            end
+            put(a, value)
+        elseif op == O.SETTABLEKS then
+            local object, key, val = get(b), k[bit32.band(aux, 0xFFFFFF)], get(a)
+            if not onNewIndex or onNewIndex(object, key, val) ~= false then
+                object[key] = val
+            end
+        elseif op == O.LOADNIL then put(a, nil)
+        elseif op == O.JUMPIFEQ or op == O.JUMPIFNOTEQ or op == O.JUMPIFLE
+            or op == O.JUMPIFNOTLE or op == O.JUMPIFLT or op == O.JUMPIFNOTLT then
+            local left, right = get(a), get(bit32.band(aux, 255))
+            local test
+            if op == O.JUMPIFEQ or op == O.JUMPIFNOTEQ then test = left == right
+            elseif op == O.JUMPIFLE or op == O.JUMPIFNOTLE then test = left <= right
+            else test = left < right end
+            if op == O.JUMPIFNOTEQ or op == O.JUMPIFNOTLE or op == O.JUMPIFNOTLT then test = not test end
+            if test then pc = current + 1 + d end
+        elseif op == O.FASTCALL or op == O.FASTCALL1 or op == O.FASTCALL2
+            or op == O.FASTCALL2K or op == O.FASTCALL3 or op == O.FASTPCALL then
+            -- Fall through to the ordinary call sequence that follows.
+        elseif op == O.JUMPXEQKNIL or op == O.JUMPXEQKB or op == O.JUMPXEQKN or op == O.JUMPXEQKS then
+            -- Equality with a constant; bit 31 of the auxiliary word negates the test.
+            local value, matches = get(a), nil
+            if op == O.JUMPXEQKNIL then matches = value == nil
+            elseif op == O.JUMPXEQKB then matches = value == (bit32.band(aux, 1) ~= 0)
+            else matches = value == k[bit32.band(aux, 0xFFFFFF)] end
+            if matches ~= (bit32.rshift(aux, 31) ~= 0) then pc = current + 1 + d end
+        elseif op == O.GETVARARGS then
+            local count = if b == 0 then math.max(0, args.n - p.params) else b - 1
+            for i = 1, count do put(a + i - 1, args[p.params + i]) end
+            if b == 0 then top = a + count end
+        elseif op == O.JUMP or op == O.JUMPBACK then pc = current + 1 + d
+        elseif op == O.DUPTABLE then
+            local template = k[bit32.rshift(code[current], 16)]
+            assert(template.kind == "table", "invalid table constant")
+            local values = template.values
+            if #template.keys > self._limits.tableElements then error("table allocation limit exceeded", 0) end
+            local cost = 3 * #template.keys // ELEMENTS_PER_UNIT
+            if cost > 0 then self:_charge(cost) end
+            if not cells[a] then r[a] = nil end
+            local value = createTable(0, #template.keys)
+            for index, key in template.keys do
+                local constant = values and values[index]
+                value[k[key]] = if constant then k[constant] else 0
+            end
+            if gcAlloc then gc:notifyAllocate("table", value, #template.keys) end
+            put(a, value)
+        elseif op == O.GETTABLEN then
+            local object, key = get(b), c + 1
+            local value = if type(object) == "string" then self:_indexString(object, key) else object[key]
+            if onIndex then
+                local override = onIndex(object, key, value)
+                if override ~= nil then value = override end
+            end
+            put(a, value)
+        elseif op == O.SETTABLEN then
+            local object, key, val = get(b), c + 1, get(a)
+            if not onNewIndex or onNewIndex(object, key, val) ~= false then
+                object[key] = val
+            end
+        elseif op == O.SETUPVAL then upvalues[b].value = get(a)
+        elseif op == O.NEWCLOSURE then capture(assert(p.children[d], "invalid child prototype"), a)
         elseif op == O.GETGLOBAL then
             if not hasGlobalDesc and not onGlobalRead then
                 put(a, upvalues.env[k[bit32.band(aux, 0xFFFFFF)]])
@@ -1963,226 +2225,6 @@ function Runtime:_run(program, proto, upvalues, args, execution, fn)
                     end
                 end
             end
-        elseif op == O.GETUPVAL then put(a, upvalues[b].value)
-        elseif op == O.SETUPVAL then upvalues[b].value = get(a)
-        elseif op == O.CLOSEUPVALS then
-            for i = a, p.stack - 1 do
-                local shared = cells[i]
-                if shared then r[i], cells[i] = shared.value, nil end
-            end
-        elseif op == O.GETIMPORT then
-            local cached = if imports then imports[d] else nil
-            if cached ~= nil and not unsafeEnvironments[upvalues.env] then put(a, cached)
-            else
-                local count = bit32.rshift(aux, 30)
-                local topName = k[bit32.band(bit32.rshift(aux, 20), 1023)]
-                local envTbl = upvalues.env
-                local value
-                if not hasGlobalDesc and not onGlobalRead then
-                    value = envTbl[topName]
-                else
-                    local desc = if hasGlobalDesc and envTbl == baseEnv then globalDescs[topName] else nil
-                    if desc then
-                        if desc.hidden then value = nil
-                        elseif desc.get then value = desc.get(topName, envTbl)
-                        else value = envTbl[topName] end
-                    else
-                        value = envTbl[topName]
-                    end
-                    if onGlobalRead then
-                        local override = onGlobalRead(topName, value, envTbl)
-                        if override ~= nil then value = override end
-                    end
-                end
-                if count >= 2 then value = value[k[bit32.band(bit32.rshift(aux, 10), 1023)]] end
-                if count >= 3 then value = value[k[bit32.band(aux, 1023)]] end
-                put(a, value)
-            end
-        elseif op == O.GETTABLE then
-            local object, key = get(b), get(c)
-            local value = if type(object) == "string" then self:_indexString(object, key) else object[key]
-            if onIndex then
-                local override = onIndex(object, key, value)
-                if override ~= nil then value = override end
-            end
-            put(a, value)
-        elseif op == O.SETTABLE then
-            local object, key, val = get(b), get(c), get(a)
-            if not onNewIndex or onNewIndex(object, key, val) ~= false then
-                object[key] = val
-            end
-        elseif op == O.GETTABLEKS then
-            local object = get(b)
-            local key = k[bit32.band(aux, 0xFFFFFF)]
-            local value
-            if type(object) == "string" then value = self:_indexString(object, key)
-            elseif type(object) == "vector" and (key == "x" or key == "X") then value = object.X
-            elseif type(object) == "vector" and (key == "y" or key == "Y") then value = object.Y
-            elseif type(object) == "vector" and (key == "z" or key == "Z") then value = object.Z
-            else value = object[key] end
-            if onIndex then
-                local override = onIndex(object, key, value)
-                if override ~= nil then value = override end
-            end
-            put(a, value)
-        elseif op == O.SETTABLEKS then
-            local object, key, val = get(b), k[bit32.band(aux, 0xFFFFFF)], get(a)
-            if not onNewIndex or onNewIndex(object, key, val) ~= false then
-                object[key] = val
-            end
-        elseif op == O.GETTABLEN then
-            local object, key = get(b), c + 1
-            local value = if type(object) == "string" then self:_indexString(object, key) else object[key]
-            if onIndex then
-                local override = onIndex(object, key, value)
-                if override ~= nil then value = override end
-            end
-            put(a, value)
-        elseif op == O.SETTABLEN then
-            local object, key, val = get(b), c + 1, get(a)
-            if not onNewIndex or onNewIndex(object, key, val) ~= false then
-                object[key] = val
-            end
-        elseif op == O.NEWTABLE then
-            local hash = if b == 0 then 0 else 2 ^ (b - 1)
-            if aux + hash > self._limits.tableElements then error("table allocation limit exceeded", 0) end
-            self:_charge((aux + 3 * hash) // ELEMENTS_PER_UNIT)
-            if not cells[a] then r[a] = nil end
-            local tbl = createTable(aux, hash)
-            if gcAlloc then gc:notifyAllocate("table", tbl, aux + hash) end
-            put(a, tbl)
-        elseif op == O.DUPTABLE then
-            local template = k[bit32.rshift(code[current], 16)]
-            assert(template.kind == "table", "invalid table constant")
-            local values = template.values
-            if #template.keys > self._limits.tableElements then error("table allocation limit exceeded", 0) end
-            local cost = 3 * #template.keys // ELEMENTS_PER_UNIT
-            if cost > 0 then self:_charge(cost) end
-            if not cells[a] then r[a] = nil end
-            local value = createTable(0, #template.keys)
-            for index, key in template.keys do
-                local constant = values and values[index]
-                value[k[key]] = if constant then k[constant] else 0
-            end
-            if gcAlloc then gc:notifyAllocate("table", value, #template.keys) end
-            put(a, value)
-        elseif op == O.SETLIST then
-            local count = if c == 0 then top - b else c - 1
-            if count < 0 then error("invalid bytecode: SETLIST uses a result count that was never set", 0) end
-            for i = 0, count - 1 do get(a)[aux + i] = get(b + i) end
-        elseif op == O.NEWCLOSURE then capture(assert(p.children[d], "invalid child prototype"), a)
-        elseif op == O.DUPCLOSURE then
-            local template = k[bit32.rshift(code[current], 16)]
-            assert(template.kind == "closure", "invalid closure constant")
-            capture(template.proto, a, template)
-        elseif op == O.NAMECALL then
-            -- The VM resolves the method here and CALL supplies the arguments.
-            -- Strings use the guest string library; a userdata/vector __namecall handler
-            -- takes precedence over __index (a Luau handler cannot see the name,
-            -- exactly as in the host); everything else is ordinary indexing.
-            local object, name = get(b), k[bit32.band(aux, 0xFFFFFF)]
-            local kind, method = type(object), nil
-            if kind == "string" then
-                method = self:_indexString(object, name)
-            elseif kind == "userdata" or kind == "vector" then
-                if self._namecall then
-                    method = function(...) return self._namecall(object, name, select(2, ...)) end
-                    self._hostFunctionOrigins[method] = self._namecall
-                else
-                    local metatable = self._userdataMetatables[object] or getmetatable(object)
-                    if type(metatable) == "table" then method = rawget(metatable, "__namecall") end
-                    if method == nil then method = object[name] end
-                end
-            else
-                method = object[name]
-            end
-            if method == nil then
-                error(`attempt to call missing method '{name}' of {typeof(object)}`)
-            end
-            put(a + 1, object); put(a, method)
-        elseif op == O.CALL or op == O.CALLFB then
-            local count = if b == 0 then top - a - 1 else b - 1
-            if count < 0 then error("invalid bytecode: CALL uses an argument count that was never set", 0) end
-            local arguments = table.create(count)
-            for i = 1, count do arguments[i] = get(a + i) end
-            local callee = get(a)
-            self:_countHostCall(callee)
-            if onCall then onCall(callee, arguments, count) end
-            -- While a function is being called its errors are the callee's, not
-            -- this instruction's; calling a non-function stays this instruction's.
-            if type(callee) == "function" then r.callee = callee end
-            local record = self._guest[callee]
-            local results
-            if record then
-                -- The caller already owns the active entry. Enter the guest frame
-                -- directly, avoiding a redundant wrapper and a host stack level.
-                results = table.pack(self:_run(record.program, record.index, record, table.pack(table.unpack(arguments, 1, count)), execution, callee))
-            else results = table.pack(callee(table.unpack(arguments, 1, count))) end
-            r.callee = nil
-            stack.n = depth
-            if afterCall then afterCall(callee, results) end
-            local wanted = if c == 0 then results.n else c - 1
-            for i = 1, wanted do put(a + i - 1, results[i]) end
-            if c == 0 then top = a + wanted end
-        elseif op == O.RETURN then
-            local count = if b == 0 then top - a else b - 1
-            if count < 0 then error("invalid bytecode: RETURN uses a result count that was never set", 0) end
-            local results = table.create(count)
-            for i = 1, count do results[i] = get(a + i - 1) end
-            if afterOpHook then afterOpHook(op, current, a, b, c, d, aux, p, r, results) end
-            stack[depth] = nil
-            stack.n = depth - 1
-            return table.unpack(results, 1, count)
-        elseif op == O.GETVARARGS then
-            local count = if b == 0 then math.max(0, args.n - p.params) else b - 1
-            for i = 1, count do put(a + i - 1, args[p.params + i]) end
-            if b == 0 then top = a + count end
-        elseif op == O.JUMP or op == O.JUMPBACK then pc = current + 1 + d
-        elseif op == O.JUMPX then
-            local e = bit32.rshift(code[current], 8)
-            if e >= 8388608 then e -= 16777216 end
-            pc = current + 1 + e
-        elseif op == O.JUMPIF then if get(a) then pc = current + 1 + d end
-        elseif op == O.JUMPIFNOT then if not get(a) then pc = current + 1 + d end
-        elseif op == O.JUMPIFEQ or op == O.JUMPIFNOTEQ or op == O.JUMPIFLE
-            or op == O.JUMPIFNOTLE or op == O.JUMPIFLT or op == O.JUMPIFNOTLT then
-            local left, right = get(a), get(bit32.band(aux, 255))
-            local test
-            if op == O.JUMPIFEQ or op == O.JUMPIFNOTEQ then test = left == right
-            elseif op == O.JUMPIFLE or op == O.JUMPIFNOTLE then test = left <= right
-            else test = left < right end
-            if op == O.JUMPIFNOTEQ or op == O.JUMPIFNOTLE or op == O.JUMPIFNOTLT then test = not test end
-            if test then pc = current + 1 + d end
-        elseif op == O.JUMPXEQKNIL or op == O.JUMPXEQKB or op == O.JUMPXEQKN or op == O.JUMPXEQKS then
-            -- Equality with a constant; bit 31 of the auxiliary word negates the test.
-            local value, matches = get(a), nil
-            if op == O.JUMPXEQKNIL then matches = value == nil
-            elseif op == O.JUMPXEQKB then matches = value == (bit32.band(aux, 1) ~= 0)
-            else matches = value == k[bit32.band(aux, 0xFFFFFF)] end
-            if matches ~= (bit32.rshift(aux, 31) ~= 0) then pc = current + 1 + d end
-        elseif op == O.FASTCALL or op == O.FASTCALL1 or op == O.FASTCALL2
-            or op == O.FASTCALL2K or op == O.FASTCALL3 or op == O.FASTPCALL then
-            -- Fall through to the ordinary call sequence that follows.
-        elseif op == O.CMPPROTO then
-            -- Serialized native function identities cannot refer to our closures.
-            -- Always use the compiler's ordinary call fallback.
-            pc = current + 1 + d
-        elseif op == O.FORNPREP or op == O.FORNLOOP then
-            local limit, step, index = get(a), get(a + 1), get(a + 2)
-            if op == O.FORNPREP then
-                local numbers = { tonumber(index), tonumber(limit), tonumber(step) }
-                for position, what in { "initial value", "limit", "step" } do
-                    if numbers[position] == nil then
-                        local value = if position == 1 then index elseif position == 2 then limit else step
-                        error(`invalid 'for' {what} (number expected, got {typeof(value)})`)
-                    end
-                end
-                index, limit, step = numbers[1], numbers[2], numbers[3]
-                put(a, limit); put(a + 1, step); put(a + 2, index)
-            end
-            if op == O.FORNLOOP then index += step; put(a + 2, index) end
-            local keep = if step > 0 then index <= limit else index >= limit
-            if (op == O.FORNPREP and not keep) or (op == O.FORNLOOP and keep) then pc = current + 1 + d end
         elseif op == O.FORGPREP or op == O.FORGPREP_INEXT or op == O.FORGPREP_NEXT then
             local generator = get(a)
             if type(generator) ~= "function" then
@@ -2190,75 +2232,33 @@ function Runtime:_run(program, proto, upvalues, args, execution, fn)
                 put(a, g); put(a + 1, state); put(a + 2, control)
             end
             pc = current + 1 + d
-        elseif op == O.FORGLOOP then
-            local generator, variables = get(a), bit32.band(aux, 255)
-            if generator == nil then
-                -- Builtin traversal: the state register holds the table and the
-                -- control register the previous key (nil before the first step).
-                local key, value = next(get(a + 1), get(a + 2))
-                if key ~= nil then
-                    put(a + 2, key); put(a + 3, key)
-                    if variables >= 2 then put(a + 4, value) end
-                    for i = 2, variables - 1 do put(a + 3 + i, nil) end
-                    pc = current + 1 + d
-                end
-            else
-                if type(generator) == "function" then r.callee = generator end
-                local results
-                if self._hostIterators[generator] then
-                    results = table.pack(generator(get(a + 1), get(a + 2), variables))
-                else
-                    self:_countHostCall(generator)
-                    results = table.pack(generator(get(a + 1), get(a + 2)))
-                end
-                r.callee = nil
-                stack.n = depth
-                for i = 1, variables do put(a + 2 + i, results[i]) end
-                put(a + 2, results[1])
-                if results[1] ~= nil then pc = current + 1 + d end
-            end
-        elseif op == O.CONCAT then
-            -- Refuse before building: every operand is a string or number, or has a __concat.
-            local total = 0
-            for i = b, c do
-                local part = get(i)
-                if type(part) == "string" then total += #part elseif type(part) == "number" then total += 24 end
-            end
-            if total > maxString then error("string length overflow") end
-            if total >= BYTES_PER_UNIT then self:_charge(total // BYTES_PER_UNIT) end
-            -- The VM overwrites the destination before its garbage collection check,
-            -- so release the old value before this host allocation can trigger a step.
-            if (a < b or a > c) and not cells[a] then r[a] = nil end
-            local value = get(c)
-            for i = c - 1, b, -1 do value = get(i) .. value end
-            if gcAlloc then gc:notifyAllocate("string", value, total) end
-            put(a, value)
-        elseif op == O.NOT then put(a, not get(b))
         elseif op == O.MINUS then put(a, -get(b))
-        elseif op == O.LENGTH then put(a, #get(b))
+        elseif op == O.CLOSEUPVALS then
+            for i = a, p.stack - 1 do
+                local shared = cells[i]
+                if shared then r[i], cells[i] = shared.value, nil end
+            end
+        elseif op == O.JUMPIFNOT then if not get(a) then pc = current + 1 + d end
+        elseif op == O.COVERAGE then
+            local hits = bit32.rshift(code[current], 8)
+            if hits < 0x7FFFFF then code[current] = O.COVERAGE + (hits + 1) * 256 end
+        elseif op == O.LOADKX then put(a, k[aux])
+        elseif op == O.JUMPX then
+            local e = bit32.rshift(code[current], 8)
+            if e >= 8388608 then e -= 16777216 end
+            pc = current + 1 + e
+        elseif op == O.JUMPIF then if get(a) then pc = current + 1 + d end
+        elseif op == O.CMPPROTO then
+            -- Serialized native function identities cannot refer to our closures.
+            -- Always use the compiler's ordinary call fallback.
+            pc = current + 1 + d
+        elseif op == O.NOT then put(a, not get(b))
         elseif op == O.AND then put(a, get(b) and get(c))
         elseif op == O.OR then put(a, get(b) or get(c))
         elseif op == O.ANDK then put(a, get(b) and k[c])
         elseif op == O.ORK then put(a, get(b) or k[c])
         elseif op == O.SUBRK then put(a, k[b] - get(c))
         elseif op == O.DIVRK then put(a, k[b] / get(c))
-        elseif (op >= O.ADD and op <= O.POWK) or op == O.IDIV or op == O.IDIVK then
-            local isConstant = op >= O.ADDK and op <= O.POWK or op == O.IDIVK
-            local left, right = get(b), if isConstant then k[c] else get(c)
-            local base = if op >= O.ADDK and op <= O.POWK then op - O.ADDK + O.ADD else op
-            local value
-            if base == O.ADD then value = left + right
-            elseif base == O.SUB then value = left - right
-            elseif base == O.MUL then value = left * right
-            elseif base == O.DIV then value = left / right
-            elseif base == O.POW then value = left ^ right
-            elseif base == O.MOD then
-                -- Luau defines number % as a - floor(a/b)*b and // as floor(a/b), which is exactly what the
-                -- translated ls_mod/ls_idiv compute (via several host calls and an allocation per operation).
-                -- The host operators are bit-identical on every input tried; see tests/numeric_diff.luau.
-                value = left % right
-            else value = left // right end
-            put(a, value)
         else
             local customHandler = if customHandlers then customHandlers[op] else nil
             if customHandler then
