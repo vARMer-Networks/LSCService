@@ -1888,8 +1888,15 @@ function Runtime:_run(program, proto, upvalues, args, execution, fn)
         end
         local current = pc
         r.current = current
-        local word = assert(code[pc], "instruction pointer outside code")
-        local op, a, b, c, d = fields(word)
+        local word = code[pc]
+        if word == nil then error("instruction pointer outside code") end
+        -- Same decoding as fields(), inlined: this runs once per guest instruction.
+        local op = bit32.band(word, 255)
+        local a = bit32.band(bit32.rshift(word, 8), 255)
+        local b = bit32.band(bit32.rshift(word, 16), 255)
+        local c = bit32.rshift(word, 24)
+        local d = bit32.rshift(word, 16)
+        if d >= 32768 then d -= 65536 end
         pc += 1
         local aux
         local ilen = instructionLengths[op] or (if customOpcodes and customOpcodes[op] then (customOpcodes[op].length or 1) else 1)
