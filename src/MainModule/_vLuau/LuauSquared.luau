@@ -2253,8 +2253,11 @@ function Runtime:_run(program, proto, upvalues, args, execution, fn)
             elseif base == O.DIV then value = left / right
             elseif base == O.POW then value = left ^ right
             elseif base == O.MOD then
-                value = if type(left) == "number" and type(right) == "number" then num.ls_mod(left, right) else left % right
-            else value = if type(left) == "number" and type(right) == "number" then num.ls_idiv(left, right) else left // right end
+                -- Luau defines number % as a - floor(a/b)*b and // as floor(a/b), which is exactly what the
+                -- translated ls_mod/ls_idiv compute (via several host calls and an allocation per operation).
+                -- The host operators are bit-identical on every input tried; see tests/numeric_diff.luau.
+                value = left % right
+            else value = left // right end
             put(a, value)
         else
             local customHandler = if customHandlers then customHandlers[op] else nil
