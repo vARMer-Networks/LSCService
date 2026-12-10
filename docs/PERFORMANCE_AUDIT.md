@@ -25,7 +25,7 @@ LSCService before this audit cannot be told apart from upstream.
 2. Each call goes through `bindfunction:Invoke(...)` (53-55) into `handleInteraction`. `"vLuau"` returns a
    clone of the module tree (20). Otherwise the config is validated, a template is chosen with an
    immediately-invoked closure and `FindFirstChild` (30-38), cloned (40), given the source as an attribute
-   (41), **and a full clone of the `_vLuau` tree is parented under every new script** (44).
+   (42), **and a full clone of the `_vLuau` tree is parented under every new script** (44).
 3. Each template does `require(script._vLuau)`, `LuauSquared.new()`, `runtime:load(source, ..., getfenv())`.
 
 **Runtime/compiler path**
@@ -58,13 +58,13 @@ LSCService before this audit cannot be told apart from upstream.
 
 | # | Severity | Finding | Where (baseline) | Status |
 |---|---|---|---|---|
-| 1 | CRITICAL, **unverified** | Every script gets its own clone of a 63-instance, ~17.9 MB-of-source tree and re-requires it; a fresh clone also re-instantiates the compiler. Standalone proxy: ~12 ms to require the module graph, ~0.4 s once-per-process cold start (first compiler instance). Whether Roblox shares compiled work between clones is not known | `init.luau` 13, 44; `_vLuau/init.luau` 13-24 | Not changed. Measure with `bench/roblox` section 3 |
+| 1 | CRITICAL, **unverified** | Every script gets its own clone of a 63-instance tree holding ~17.9 MB of source (`_vLuau` is 17,905,651 bytes on disk) and re-requires it; a fresh clone also re-instantiates the compiler. Standalone proxy: ~12 ms to require the module graph, ~0.4 s once-per-process cold start (first compiler instance). Whether Roblox shares compiled work between clones is not known | `init.luau` 13, 44; `_vLuau/init.luau` 13-24 | Not changed. Measure with `bench/roblox` section 3 |
 | 2 | HIGH, measured | Each runtime keeps its own compiler alive: 777.5 KB retained per instance, 803-807 KB live per script, +~1.1 ms to build; the templates never compile again | `LuauSquared` 2393-2394 | **Fixed** (cecfa58): 807 KB -> 28.6 KB live per script |
 | 3 | HIGH, measured | `%` and `//` went through translated primitives (4 host calls + typed-export wrapper): 753 B and 529 B allocated per operation | `LuauSquared` 2256-2257 | **Fixed** (e9706b1) |
-| 4 | HIGH, measured | Linear opcode dispatch; `ADD..POWK` ~60 tests deep, `FORNLOOP` ~35; each test = upvalue + table lookup | `LuauSquared` 1911-2276 | **Fixed** (43e3048, a24537e) |
+| 4 | HIGH, measured | Linear opcode dispatch over 51 branches / 73 comparison terms: the `ADD..POWK` arithmetic branch was last (preceded by 69 terms), the `FORNPREP/FORNLOOP` branch preceded by 53, `CALL` by 27, `RETURN` by 29; each term = upvalue + table lookup | `LuauSquared` 1911-2276 | **Fixed** (43e3048, a24537e) |
 | 5 | MEDIUM, measured | Per-instruction `fields()` call (5 returns) and `assert()` call | `LuauSquared` 1370, 1891-1892 | **Fixed** (0289b6d) |
 | 6 | MEDIUM, measured | A guest call allocated ~1 KB: argument table + re-packed copy + result table + return table + `r`, `cells`, 4 closures | `LuauSquared` 2106-2130, 1823-1837 | **Partly fixed** (5cd0d19): 1001 -> 761 B/call. Frame tables/closures remain |
-| 7 | MEDIUM | `execution.remaining` and `r.current` table writes on every instruction; every register access goes through `get`/`put` | `LuauSquared` 1894-1908, 1828-1836 | Not changed (see E) |
+| 7 | MEDIUM | `execution.remaining` and `r.current` table writes on every instruction; every register access goes through `get`/`put` | `LuauSquared` 1880-1888, 1828-1836 | Not changed (see E) |
 | 8 | LOW, unverified | Per-call closure and `FindFirstChild` in the dispatcher; eager `Licenses` require; unused 750-line `ParallelCompiler.luau` shipped in every clone | `init.luau` 30-38; `_vLuau/init.luau` 13 | Not changed: not measurable here, negligible next to finding 1 |
 | 9 | NOT RECOMMENDED | Replace the `BindableFunction`: it probably gives the config a clean copy (isolation); removal changes semantics. Needs a Roblox measurement and a security decision first | `init.luau` 14, 51-55 | - |
 | 10 | NOT RECOMMENDED | Frame/object pooling and GC tuning: GC is opt-in so it costs nothing by default; pooled frames would extend lifetimes of guest-visible state for an unmeasured gain | - | - |
