@@ -1,6 +1,6 @@
 # LSCService performance audit
 
-Baseline: `main` @ `b638cd5`. Branch: `optimization/performance-audit` (10 commits, listed in D).
+Baseline: `main` @ `b638cd5`. Branch: `optimization/performance-audit` (10 code/test/bench commits listed in D, plus documentation and housekeeping commits).
 Line numbers below refer to the **baseline** commit unless stated.
 
 **Read this first: what is and is not verified.** Everything measured here ran in the standalone Luau CLI
