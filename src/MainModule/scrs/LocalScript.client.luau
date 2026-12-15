@@ -4,4 +4,6 @@ script:SetAttribute("Source", "")
 local LuauSquared = require(script:WaitForChild("_vLuau"))
 local runtime = LuauSquared.new()
 
-runtime:load(source, nil, nil, getfenv())()
+local main = runtime:load(source, nil, nil, getfenv())
+runtime:releaseCompiler()
+main()

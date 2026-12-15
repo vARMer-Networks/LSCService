@@ -1,0 +1,3 @@
+conformance/_gen/
+results/current-*.txt
+results/transcript.diff
